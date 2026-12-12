@@ -12,7 +12,8 @@ const play=k=>sound(k,muted?0:volume)
 const clean=p=>({hero:Number.isInteger(p?.hero)&&cast[p.hero]?p.hero:0,name:typeof p?.name==='string'?p.name.trim().slice(0,14):''})
 const person=(p,key)=>({id:key,hero:p.hero,name:p.name||cast[p.hero].short,bot:false,ready:false})
 function makeBot(seats){
-  const hero=Math.max(0,cast.findIndex((_,i)=>!seats.some(s=>s.hero===i)))
+  const counts=cast.map((_,i)=>seats.filter(s=>s.hero===i).length)
+  const hero=counts.indexOf(Math.min(...counts))
   let number=1
   while(seats.some(s=>s.id==='bot'+number))number++
   const duplicate=seats.some(s=>s.hero===hero)
@@ -70,11 +71,11 @@ function render(){
     html+='<div class="seat '+pos+(turn?' turn':'')+(p.fold?' folded':'')+(p.gain?' won':'')+'">'+
       '<div class="portrait">'+face(p.hero)+'</div>'+
       (me?'<button data-do="profile" title="Персонаж и никнейм" class="plate">':'<div class="plate">')+
-      '<div class="nickname">'+esc(p.name)+(me?icon('edit'):'')+'</div><div class="stack">'+chips+money(p.stack??room.stack)+'</div>'+
+      '<div class="nickname"><span>'+esc(p.name)+'</span>'+(me?icon('edit'):'')+'</div><div class="stack">'+chips+money(p.stack??room.stack)+'</div>'+
       (me?'</button>':'</div>')+
       (h && h.players[h.button]===p?'<b class="dealer">D</b>':'')+
       (h && !me && !p.fold?'<div class="pocket '+(reveal?'visible':'')+'">'+(reveal?p.hand.map(c=>card(c)).join(''):'<i></i><i></i>')+'</div>':'')+
-      (label && !me?'<div class="tag">'+label+'</div>':'')+
+      (label && !me?'<div class="tag">'+esc(label)+'</div>':'')+
       (h && !h.done && p.bet?'<div class="bet">'+chips+money(p.bet)+'</div>':'')+
       (h?.say?.id===p.id?'<div class="bubble">'+esc(h.say.text)+'</div>':'')+'</div>'
   })
@@ -89,9 +90,9 @@ function render(){
   if(!h) controls.innerHTML=btn('room',icon('group')+' В комнату','gold')
   else if(h.done){
     const winners=ps.filter(p=>p.gain)
-    const end=ps.filter(p=>p.stack>0).length<2
+    const end=ps.filter(p=>p.stack>0).length<2 || (mode==='solo' && !mine.stack)
     const title=winners.map(p=>esc(p.name)+' +'+money(p.gain)).join(', ')
-    controls.innerHTML='<div class="outcome">'+(end?'Победа за столом! ':'')+title+
+    controls.innerHTML='<div class="outcome">'+(end?mine.stack?'Победа за столом! ':'Вы выбыли. ':'')+title+
       '<small>'+(h.show?winners.map(p=>names[p.result.type]).join(' / '):'Все сбросили карты')+'</small></div>'+
       (host()?btn(end?'restart':'next',end?'Играть снова':'Дальше '+icon('play'),'gold'):'<small>Ждём ведущего</small>')
   } else if(ps[h.turn].id===id){
@@ -136,7 +137,7 @@ function move(who,kind,to){
   const h=room.h
   if(!h || !act(h,who,kind,to))return
   const p=h.players.find(p=>p.id===who)
-  if(h.last.action==='Олл-ин')speak(h,p,2)
+  if(h.last.action==='Олл-ин' && (!h.say || !p.bot))speak(h,p,2)
   else if(h.done && !h.say)speak(h,h.players.find(p=>p.gain),3)
   else if(!h.say && (kind==='raise'||kind==='fold'))speak(h,p,kind==='fold'?0:1)
   audioFor(h)
@@ -255,12 +256,18 @@ function leave(message){
   if(message)dialog(modalTitle('Комната')+'<p>'+esc(message)+'</p>'+btn('close','Играть с ботами','full'),'error')
 }
 function invite(){
+  if(location.protocol==='file:')return dialog(modalTitle('Игра по сети')+'<p>В этом файле можно играть с ботами. Для комнаты с друзьями откройте <a href="https://poker.jalsan.ru/">poker.jalsan.ru</a>.</p>','offline')
   dialog(modalTitle('Подключение')+'<p>Создаём комнату…</p>','connecting')
   net.connect(null,profile,code=>{
     mode='host'
     link=location.href.split('#')[0]+'#room='+code
     lobby()
-  },receive,drop,message=>{mode='solo';link='';for(const s of room.seats.slice(1))drop(s.id);room.h?toast(message):lobby();if(!room.h)modal.insertAdjacentHTML('beforeend','<p>'+esc(message)+'</p>')})
+  },receive,drop,message=>{
+    mode='solo';link=''
+    for(const s of room.seats.slice(1))if(!s.bot)drop(s.id)
+    if(room.h)toast(message)
+    else {lobby();modal.insertAdjacentHTML('beforeend','<p>'+esc(message)+'</p>')}
+  })
 }
 function join(){
   const code=location.hash.slice(6)
@@ -269,6 +276,7 @@ function join(){
   net.connect(code,profile,key=>{id=key},(_,msg)=>{
     if(msg.type==='denied')return leave('Нет свободных мест или партия уже началась.')
     if(msg.type!=='state')return
+    if(!net.validView(msg.room,id,cast.length))return leave('Ошибка данных комнаты.')
     const old=room
     room=msg.room
     if(room.h && (!old.h || old.h.num!==room.h.num)){modal.close();play('deal')}

@@ -248,3 +248,33 @@ input[type=range]{accent-color:#66edb3;min-height:36px;margin:6px 0}
   .intro{left:-13%;font-size:10px}
   #book,#hints{font-size:11px}
 }
+.nickname span{overflow:hidden;text-overflow:ellipsis}
+.turn .nickname{max-width:79%}
+.player>div,.outcome{overflow-wrap:anywhere}
+.player>div{min-width:0}
+.me .dealer{left:-3.8cqw;right:auto}
+.tl:has(.bet) .tag,.tr:has(.bet) .tag{display:none}
+.tr .bubble{left:auto;right:101%}
+.tr .bubble:after{right:auto;left:100%;border-color:transparent transparent transparent #fff8e4}
+.me .bubble{bottom:42%;right:105%;max-width:20cqw}
+.me .bubble:after{top:50%;left:100%;border-color:transparent transparent transparent #fff8e4}
+@media(max-aspect-ratio:11/10) and (min-height:491px){
+  .me .dealer{left:-6.6cqw}
+  .left .dealer,.right .dealer,.tl .dealer,.tr .dealer{top:36%;left:0;right:auto}
+  .right .dealer,.tr .dealer{left:auto;right:0}
+  .left,.right{top:31%}
+  .pot{font-size:3.1cqw;padding-inline:1.75cqw;gap:1cqw}
+  .pot strong{font-size:2.7cqw}
+  .left .tag,.right .tag{top:99%}
+  .me .bubble{bottom:102%;right:auto;width:max-content;max-width:54cqw;left:-9cqw;font-size:2.9cqw}
+  .me .bubble:after{top:100%;left:40%;border-color:#fff8e4 transparent transparent transparent}
+  .tr .bubble{left:auto;right:0}
+  .tl .bubble,.tr .bubble{max-width:32cqw}
+  .count6 .left .bubble,.count5 .left .bubble,.count6 .right .bubble,.count5 .right .bubble{bottom:0}
+  .count6 .top .tag,.count5 .top .tag{top:100%}
+  .middle{gap:3.1cqw}
+  .me .bet{left:60%;top:5%;z-index:1}
+  .top .visible{right:-2cqw;transform:scale(.49)}
+  .intro{bottom:-1%}
+  .turn .plate:before{left:1.1cqw;width:1.4cqw;height:1.4cqw}
+}

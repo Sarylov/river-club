@@ -5,7 +5,8 @@ export const cast=[
   {id:'oxxy',name:'Оксимирон',short:'Оксимирон',lines:['Уйду в подполье.','Пора поднять планку.','Этот раунд решит всё!','Я забираю этот раунд.']},
   {id:'slava',name:'Слава КПСС',short:'Слава КПСС',lines:['Ладно, мимо.','А вот и панч!','Ва-банк, господа!','Слава победителю!']}
 ]
-export const face=(hero)=>'<img class="face" alt="'+cast[hero].name+'" src="assets/'+cast[hero].id+'.png">'
+const sprite=name=>window.offlineSprites?.[name]??'assets/'+name+'.png'
+export const face=(hero)=>'<img class="face" alt="'+cast[hero].name+'" src="'+sprite(cast[hero].id)+'">'
 const shapes={
   sound:'M1 6h3V5h2V3h2V2h1v12H8v-1H6v-2H4v-1H1z M11 5h1v1h1v4h-1v1h-1zM13 2h1v1h1v2h1v6h-1v2h-1v1h-1v-3h1V5h-1z',
   mute:'M1 6h3V5h2V3h2V2h1v12H8v-1H6v-2H4v-1H1z M10 5h2v1h2V5h2v2h-2v2h2v2h-2v-1h-2v1h-2V9h2V7h-2z',
@@ -29,7 +30,7 @@ export const escapeText=t=>String(t).replaceAll('&','&amp;').replaceAll('<','&lt
 export function card(c,highlight=false){
   if(c==null)return '<div class="slot"></div>'
   const value=ranks[c%13].replace('T','10'), s=suit(c)
-  return '<div class="card '+(s%2?'red ':'')+(highlight?'hit':'')+'" aria-label="'+value+' '+['пики','червы','трефы','бубны'][s]+'"><b>'+value+'</b><img alt="" src="assets/s'+s+'.png"><i>'+value+'</i></div>'
+  return '<div class="card '+(s%2?'red ':'')+(highlight?'hit':'')+'" aria-label="'+value+' '+['пики','червы','трефы','бубны'][s]+'"><b>'+value+'</b><img alt="" src="'+sprite('s'+s)+'"><i>'+value+'</i></div>'
 }
 let context
 export function unlock(){
