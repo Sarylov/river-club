@@ -1,6 +1,6 @@
 import { names, streets, act, deal, botMove, limits, best, pot } from './engine.js'
 import { cast, face, icon, chips, card, money, escapeText as esc, sound, unlock } from './art.js'
-import * as net from './network.js?rooms=3'
+import * as net from './network.js?rooms=4'
 const $ = (s) => document.querySelector(s)
 const modal = $('#modal')
 const read = (k, fallback) => {
@@ -203,6 +203,8 @@ function render() {
       (host()
         ? btn(end ? 'restart' : 'next', end ? 'Играть снова' : 'Дальше ' + icon('play'), 'gold')
         : '<small>Ждём ведущего</small>')
+  } else if (!host() && net.pendingMove()) {
+    controls.innerHTML = '<div class="wait"><i></i> Передаём ход…</div>'
   } else if (ps[h.turn].id === id) {
     const { call, raise } = limits(h)
     controls.innerHTML =
@@ -262,7 +264,9 @@ function audioFor(h) {
 }
 function move(who, kind, to) {
   if (!host()) {
+    if (net.pendingMove()) return
     net.send({ type: 'move', kind, to, rev: room.rev })
+    render()
     return
   }
   const h = room.h
@@ -591,7 +595,7 @@ function invite() {
     profile,
     (code) => {
       mode = 'host'
-      link = location.origin + location.pathname + '?rooms=3#room=' + code
+      link = location.origin + location.pathname + '?rooms=4#room=' + code
       lobby()
     },
     receive,

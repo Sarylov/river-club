@@ -69,6 +69,9 @@ export function end() {
 export function send(data) {
   active?.send(data)
 }
+export function pendingMove() {
+  return active?.pendingMove() ?? false
+}
 export function sync(room) {
   active?.sync(room)
 }
@@ -86,6 +89,8 @@ export async function connect(code, profile, onOpen, onMessage, onDrop, onError)
     ready = false,
     joined = false
   const clients = new Map()
+  const pending = []
+  let actionId = 0
   const session = (active = {
     stop() {
       clearTimeout(deadline)
@@ -94,7 +99,13 @@ export async function connect(code, profile, onOpen, onMessage, onDrop, onError)
       clients.clear()
     },
     send(data) {
-      if (!host) post('host', data)
+      if (host) return
+      if (data.type === 'leave') return post('host', data)
+      pending.push({ ...data, actionId: ++actionId })
+      if (pending.length === 1) post('host', pending[0])
+    },
+    pendingMove() {
+      return pending.some((a) => a.type === 'move')
     },
     sync(room) {
       latest = room
@@ -133,7 +144,7 @@ export async function connect(code, profile, onOpen, onMessage, onDrop, onError)
   function update(key) {
     const id = seat(key)
     if (latest?.seats.some((s) => s.id === id && !s.bot))
-      post(key, { type: 'state', room: viewFor(latest, id) })
+      post(key, { type: 'state', room: viewFor(latest, id), ack: clients.get(key)?.ack || 0 })
   }
   function hello() {
     post('host', { type: 'join', profile })
@@ -169,6 +180,10 @@ export async function connect(code, profile, onOpen, onMessage, onDrop, onError)
     if (!host) {
       if (msg.type === 'closed') return fail('Комната закрыта. Попросите новую ссылку у ведущего.')
       if (msg.type === 'state') {
+        if (pending.length && msg.ack === pending[0].actionId) {
+          pending.shift()
+          if (pending.length) post('host', pending[0])
+        }
         joined = true
         latest = msg.room
         clearTimeout(deadline)
@@ -191,7 +206,13 @@ export async function connect(code, profile, onOpen, onMessage, onDrop, onError)
       } else if (msg.type === 'leave') {
         clients.delete(key)
         onDrop(seat(key))
-      } else onMessage(seat(key), msg)
+      } else {
+        if (!Number.isSafeInteger(msg.actionId) || msg.actionId <= (c.ack || 0)) return update(key)
+        c.ack = msg.actionId
+        const before = latest?.rev
+        onMessage(seat(key), msg)
+        if (latest?.rev === before) update(key)
+      }
     } else post(key, { type: 'closed' })
   }
   try {
@@ -211,6 +232,7 @@ export async function connect(code, profile, onOpen, onMessage, onDrop, onError)
   heartbeat = setInterval(() => {
     if (!ready) return
     if (!host && !joined) return hello()
+    if (!host && pending.length) post('host', pending[0])
     if (++ticks % 4) return
     if (!host) post('host', { type: 'ping', rev: latest?.rev })
     for (const [key, c] of clients) {
