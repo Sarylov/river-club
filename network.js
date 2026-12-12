@@ -1,3 +1,4 @@
+import { identity, paths, roomTopic, validCode } from './transport.js'
 // The room creator runs the table. Remote seats only receive a filtered view.
 export function viewFor(room, id) {
   const { h } = room
@@ -59,97 +60,164 @@ export function validView(room, id, heroCount) {
   )
 }
 
-let peer, server, timeout
-const clients = new Map()
-function loadPeer() {
-  if (window.Peer) return Promise.resolve()
-  return new Promise((resolve, reject) => {
-    const script = document.createElement('script')
-    script.src = 'assets/vendor/peerjs.min.js'
-    script.onload = resolve
-    script.onerror = reject
-    document.head.append(script)
-  })
-}
+let active = null
 export function end() {
-  clearTimeout(timeout)
-  const old = peer
-  peer = null
-  server = null
-  clients.clear()
-  old?.destroy()
+  const old = active
+  active = null
+  old?.stop()
 }
 export function send(data) {
-  if (server?.open) server.send(data)
+  active?.send(data)
 }
 export function sync(room) {
-  for (const [id, c] of clients)
-    if (c.open && room.seats.some((s) => !s.bot && s.id === id))
-      c.send({ type: 'state', room: viewFor(room, id) })
+  active?.sync(room)
 }
+
 export async function connect(code, profile, onOpen, onMessage, onDrop, onError) {
   end()
-  try {
-    await loadPeer()
-  } catch {
-    return onError('Не удалось загрузить PeerJS')
-  }
-  const self = (peer = new window.Peer())
-  const current = () => peer === self
-  const fail = (msg) => {
+  const host = !code
+  if (!host && !validCode(code))
+    return onError('Это ссылка старой версии. Попросите ведущего обновить игру и создать новую ссылку.')
+  if (!globalThis.crypto?.subtle)
+    return onError('Для сетевой игры откройте сайт через HTTPS в обычном браузере.')
+  let transport,
+    heartbeat,
+    latest,
+    ready = false,
+    joined = false
+  const clients = new Map()
+  const session = (active = {
+    stop() {
+      clearTimeout(deadline)
+      clearInterval(heartbeat)
+      transport?.close()
+      clients.clear()
+    },
+    send(data) {
+      if (!host) post('host', data)
+    },
+    sync(room) {
+      latest = room
+      for (const [key, c] of clients) if (c.joined) update(key)
+    },
+  })
+  const current = () => session === active
+  function fail(text) {
     if (current()) {
       end()
-      onError(msg)
+      onError(text)
     }
   }
-  const message = 'Нет связи с комнатой. Проверьте сеть и ссылку.'
-  timeout = setTimeout(() => fail(message), 18000)
-  self.on('error', (e) => {
-    if (!code && e.type === 'peer-unavailable') return
-    fail(message)
-  })
-  self.on('disconnected', () => {
-    if (current() && !self.destroyed) self.reconnect()
-  })
-  self.on('open', (id) => {
+  const deadline = setTimeout(
+    () =>
+      fail(
+        host
+          ? 'Не удалось подключиться к сети игры. Попробуйте ещё раз.'
+          : 'Комната не отвечает. Проверьте, что у ведущего открыта вкладка с лобби и ссылка актуальна.',
+      ),
+    16000,
+  )
+  let me
+  const seat = (key) => 'guest-' + key
+  async function post(key, data) {
+    const c = clients.get(key)
+    if (!c || !current()) return
+    try {
+      const box = await c.channel
+      const encrypted = await box.seal(data)
+      if (current()) transport.send(key, (host ? '' : me.code) + encrypted)
+    } catch {
+      if (!host) fail('Не удалось установить защищённое соединение.')
+    }
+  }
+  function update(key) {
+    const id = seat(key)
+    if (latest?.seats.some((s) => s.id === id && !s.bot))
+      post(key, { type: 'state', room: viewFor(latest, id) })
+  }
+  function hello() {
+    post('host', { type: 'join', profile })
+  }
+  function open() {
     if (!current()) return
-    if (!code) {
-      clearTimeout(timeout)
-      onOpen(id)
+    if (!ready) {
+      ready = true
+      if (host) clearTimeout(deadline)
+      onOpen(host ? me.code : seat(me.code))
+    }
+    if (!host && !joined) hello()
+  }
+  async function receive(wire) {
+    if (!current() || !ready || typeof wire !== 'string' || wire.length > 32000) return
+    const key = host ? wire.slice(0, 87) : 'host'
+    if (host && !validCode(key)) return
+    let c = clients.get(key)
+    if (!c) {
+      if (!host || clients.size >= 16) return
+      c = { channel: me.channel(key, true), last: Date.now(), joined: false }
+      clients.set(key, c)
+    }
+    let msg
+    try {
+      msg = await (await c.channel).open(host ? wire.slice(87) : wire)
+    } catch {
+      if (!c.joined && host) clients.delete(key)
       return
     }
-    if (server) return
-    const c = (server = self.connect(code, { reliable: true, serialization: 'json' }))
-    c.on('open', () => {
-      if (current()) {
-        onOpen('guest-' + id)
-        send({ type: 'join', profile })
+    if (!current() || !msg || clients.get(key) !== c) return
+    c.last = Date.now()
+    if (!host) {
+      if (msg.type === 'closed') return fail('Комната закрыта. Попросите новую ссылку у ведущего.')
+      if (msg.type === 'state') {
+        joined = true
+        latest = msg.room
+        clearTimeout(deadline)
       }
-    })
-    c.on('data', (msg) => {
-      if (current()) {
-        clearTimeout(timeout)
-        onMessage(code, msg)
-      }
-    })
-    c.on('close', () => fail('Ведущий закрыл комнату или связь прервалась.'))
-    c.on('error', () => fail(message))
-  })
-  self.on('connection', (c) => {
-    const id = 'guest-' + c.peer
-    if (!current() || code || clients.has(id) || clients.size >= 5) {
-      c.close()
+      if (msg.type === 'state' || msg.type === 'denied') onMessage(code, msg)
       return
     }
-    clients.set(id, c)
-    const drop = () => {
-      if (current() && clients.delete(id)) onDrop(id)
+    if (msg.type === 'join') {
+      if (c.joined) return update(key)
+      c.joined = true
+      const result = onMessage(seat(key), msg)
+      if (result === false || typeof result === 'string') {
+        c.joined = false
+        post(key, { type: 'denied', reason: result })
+      }
+    } else if (c.joined) {
+      if (msg.type === 'ping') {
+        if (msg.rev !== latest?.rev) update(key)
+        else post(key, { type: 'pong' })
+      } else if (msg.type === 'leave') {
+        clients.delete(key)
+        onDrop(seat(key))
+      } else onMessage(seat(key), msg)
+    } else post(key, { type: 'closed' })
+  }
+  try {
+    me = await identity()
+    const topic = await roomTopic(code || me.code)
+    if (!current()) return
+    if (!host) {
+      const channel = await me.channel(code, false)
+      if (!current()) return
+      clients.set('host', { channel, last: Date.now() })
     }
-    c.on('data', (msg) => {
-      if (!current() || clients.get(id) !== c) return
-      if (onMessage(id, msg) === false) c.send({ type: 'denied' })
-    })
-    c.on('close', drop)
-    c.on('error', drop)
-  })
+    transport = paths(topic, host ? null : me.code, open, receive)
+  } catch {
+    return fail('Не удалось открыть комнату. Проверьте ссылку и обновите браузер.')
+  }
+  let ticks = 0
+  heartbeat = setInterval(() => {
+    if (!ready) return
+    if (!host && !joined) return hello()
+    if (++ticks % 4) return
+    if (!host) post('host', { type: 'ping', rev: latest?.rev })
+    for (const [key, c] of clients) {
+      if (Date.now() - c.last < (host && !c.joined ? 12000 : 75000)) continue
+      if (!host) return fail('Потеряна связь с ведущим. Откройте лобби и попробуйте войти снова.')
+      clients.delete(key)
+      if (c.joined) onDrop(seat(key))
+    }
+  }, 2000)
 }

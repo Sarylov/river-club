@@ -1,6 +1,6 @@
 import { names, streets, act, deal, botMove, limits, best, pot } from './engine.js'
 import { cast, face, icon, chips, card, money, escapeText as esc, sound, unlock } from './art.js'
-import * as net from './network.js'
+import * as net from './network.js?rooms=3'
 const $ = (s) => document.querySelector(s)
 const modal = $('#modal')
 const read = (k, fallback) => {
@@ -25,7 +25,8 @@ let id = 'me',
   timer,
   speechTimer,
   toastTimer,
-  selection
+  selection,
+  notice = ''
 const play = (k) => sound(k, muted ? 0 : volume)
 const clean = (p) => ({
   hero: Number.isInteger(p?.hero) && cast[p.hero] ? p.hero : 0,
@@ -482,7 +483,16 @@ function lobby() {
           (link ? btn('copy', 'Ссылка') : free ? btn('invite', 'Пригласить') : '') +
           '</div>' +
           (link
-            ? '<input id="link" readonly value="' + esc(link) + '">'
+            ? '<input id="link" readonly value="' +
+              esc(link) +
+              '"><p role="status" id="presence">' +
+              esc(
+                notice ||
+                  (free
+                    ? 'Вход автоматический. Держите лобби открытым до подключения друзей.'
+                    : 'Все места заняты. Для нового игрока освободите место.'),
+              ) +
+              '</p>'
             : free
               ? '<p>Для игры по ссылке оставьте вкладку открытой.</p>'
               : '<p>Удалите бота или увеличьте число мест для приглашения друга.</p>')
@@ -524,8 +534,14 @@ function receive(key, msg) {
   if (!msg || typeof msg !== 'object') return
   const seat = room.seats.find((s) => s.id === key)
   if (msg.type === 'join') {
-    if (seat || room.h || room.seats.length >= room.size) return false
-    room.seats.push(person(clean(msg.profile), key))
+    if (seat) return false
+    if (room.h) return 'started'
+    if (room.seats.length >= room.size) return 'full'
+    const guest = person(clean(msg.profile), key)
+    room.seats.push(guest)
+    notice = guest.name + ' за столом. Нажмите «Я готов», когда будете готовы начать.'
+    play('ready')
+    if (!modal.open) lobby()
   } else if (!seat || seat.bot || seat.id === id) return
   else if (msg.type === 'ready' && !room.h) seat.ready = !seat.ready
   else if (msg.type === 'move' && room.h && msg.rev === room.rev) return move(key, msg.kind, msg.to)
@@ -539,7 +555,10 @@ function drop(key) {
   if (room.h) {
     room.h.players.find((p) => p.id === key).bot = s.bot = s.ready = true
     toast('Игрок вышел. Его место занял бот.')
-  } else room.seats = room.seats.filter((p) => p.id !== key)
+  } else {
+    room.seats = room.seats.filter((p) => p.id !== key)
+    notice = s.name + ' покидает лобби. Место свободно.'
+  }
   publish()
 }
 function leave(message) {
@@ -547,6 +566,7 @@ function leave(message) {
   clearTimeout(timer)
   mode = 'solo'
   link = ''
+  notice = ''
   id = 'me'
   room = local()
   history.replaceState(null, '', location.pathname)
@@ -565,12 +585,13 @@ function invite() {
       'offline',
     )
   dialog(modalTitle('Подключение') + '<p>Создаём комнату…</p>', 'connecting')
+  notice = ''
   net.connect(
     null,
     profile,
     (code) => {
       mode = 'host'
-      link = location.href.split('#')[0] + '#room=' + code
+      link = location.origin + location.pathname + '?rooms=3#room=' + code
       lobby()
     },
     receive,
@@ -589,16 +610,27 @@ function invite() {
 }
 function join() {
   const code = location.hash.slice(6)
-  dialog(modalTitle('Подключение') + '<p>Ожидаем ведущего…</p>', 'connecting')
+  dialog(
+    modalTitle('Подключение') + '<p>Подключаемся к комнате… Подтверждение ведущего не требуется.</p>',
+    'connecting',
+  )
   mode = 'guest'
   net.connect(
     code,
     profile,
     (key) => {
       id = key
+      if (modal.dataset.key === 'connecting')
+        modal.querySelector('p').textContent =
+          'Ищем открытое лобби… Вход автоматический. Проверка займёт до 16 секунд.'
     },
     (_, msg) => {
-      if (msg.type === 'denied') return leave('Нет свободных мест или партия уже началась.')
+      if (msg.type === 'denied')
+        return joinError(
+          msg.reason === 'full'
+            ? 'Все места заняты. Попросите ведущего убрать бота или увеличить стол.'
+            : 'Партия уже идёт. Попросите ведущего открыть лобби.',
+        )
       if (msg.type !== 'state') return
       if (!net.validView(msg.room, id, cast.length)) return leave('Ошибка данных комнаты.')
       const old = room
@@ -612,13 +644,25 @@ function join() {
       if (!room.h && (!modal.open || modal.dataset.key !== 'profile')) lobby()
     },
     () => {},
-    leave,
+    joinError,
+  )
+}
+function joinError(message) {
+  net.end()
+  dialog(
+    modalTitle('Вход в комнату') +
+      '<p>' +
+      esc(message) +
+      '</p>' +
+      btn('joinAgain', 'Повторить вход', 'green full') +
+      btn('exit', 'К игре с ботами', 'full'),
+    'joinError',
   )
 }
 function close() {
   const k = modal.dataset.key
   modal.close()
-  if (k === 'join' || k === 'connecting') return leave()
+  if (k === 'join' || k === 'connecting' || k === 'joinError') return leave()
   if (!room.h && k !== 'lobby') lobby()
 }
 modal.oncancel = (e) => {
@@ -730,7 +774,14 @@ document.addEventListener('click', async (e) => {
     publish()
   }
   if (a === 'invite') invite()
-  if (a === 'exit') leave()
+  if (a === 'joinAgain') return join()
+  if (a === 'exit') {
+    if (!host() && self()) {
+      net.send({ type: 'leave' })
+      await new Promise((r) => setTimeout(r, 100))
+    }
+    leave()
+  }
   if (a === 'copy') {
     try {
       await navigator.clipboard.writeText(link)
@@ -740,7 +791,7 @@ document.addEventListener('click', async (e) => {
     }
   }
 })
-if (/^#room=[a-zA-Z0-9-]{8,80}$/.test(location.hash)) {
+if (/^#room=[a-zA-Z0-9_-]{8,100}$/.test(location.hash)) {
   render()
   profileMenu(true)
 } else {
